@@ -1,0 +1,4 @@
+node_modules
+.env
+hola.db
+backups

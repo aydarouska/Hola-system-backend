@@ -2,13 +2,15 @@
 // وتنزيل نسخة من الإعدادات، والاسترجاع من سطر الأوامر (scripts/restore.js).
 const fs = require('node:fs');
 const path = require('node:path');
-const { pool, all, run, tx, now, bad } = require('./db');
+const { pool, all, run, tx, now, bad, tenant, syncLogins } = require('./db');
 
 // بالترتيب ده عشان كل جدول ييجي بعد الجداول اللي بيشاور عليها
 const TABLES = ['reps', 'users', 'settings', 'accounts', 'entries', 'lines', 'contacts', 'products', 'invoices', 'invoice_lines', 'payments',
   'stock_moves', 'expenses', 'vouchers', 'employees', 'advances', 'payroll_runs', 'payroll_lines', 'returns', 'return_lines', 'counters', 'audit_log', 'approvals',
-  'quotes', 'quote_lines', 'recurring', 'attachments', 'cash_closings', 'stock_counts', 'stock_count_lines'];
+  'quotes', 'quote_lines', 'recurring', 'attachments', 'cash_closings', 'stock_counts', 'stock_count_lines', 'fixed_assets', 'asset_depreciations', 'commissions'];
 const DIR = path.join(__dirname, '..', 'backups');
+// كل شركة ليها فولدر نسخ لوحدها (الشركة 1 في الفولدر الأصلي)
+const dir = () => (tenant() === 1 ? DIR : path.join(DIR, `t${tenant()}`));
 
 async function dump() {
   const tables = {};
@@ -18,6 +20,7 @@ async function dump() {
 }
 
 async function saveToDisk(prefix = 'hola') {
+  const DIR = dir();
   fs.mkdirSync(DIR, { recursive: true });
   const file = path.join(DIR, `${prefix}-${now().slice(0, 19).replace(/[:T]/g, '-')}.json`);
   fs.writeFileSync(file, JSON.stringify(await dump()));
@@ -28,6 +31,7 @@ async function saveToDisk(prefix = 'hola') {
 }
 
 function listBackups() {
+  const DIR = dir();
   if (!fs.existsSync(DIR)) return [];
   return fs.readdirSync(DIR).filter(f => f.endsWith('.json')).sort().reverse()
     .map(f => ({ name: f, size: fs.statSync(path.join(DIR, f)).size }));
@@ -38,7 +42,9 @@ function scheduleDaily() {
   const check = async () => {
     try {
       const today = now().slice(0, 10);
-      if (!listBackups().some(b => b.name.startsWith('hola-' + today))) console.log('نسخة احتياطية:', await saveToDisk());
+      await require('./platform').forEachTenant(async () => {
+        if (!listBackups().some(b => b.name.startsWith('hola-' + today))) console.log('نسخة احتياطية:', await saveToDisk());
+      });
     } catch (e) { console.error('تعذّر عمل نسخة احتياطية:', e.message); }
   };
   setTimeout(check, 10_000);
@@ -66,6 +72,7 @@ async function restore(data) {
       if (cols.includes('id')) await run(`SELECT setval(pg_get_serial_sequence('${t}','id'), GREATEST((SELECT MAX(id) FROM ${t}), 1))`);
     }
   });
+  await syncLogins(tenant()); // البريدات اللي في النسخة بقت تبع الشركة دي
 }
 
 // تصفير البرنامج: بيمسح كل الحركات (قيود، فواتير، سندات، مرتبات...) ويسيب شجرة الحسابات والمستخدمين والإعدادات
@@ -73,7 +80,7 @@ async function restore(data) {
 async function resetData({ keepMaster }) {
   const file = await saveToDisk('before-reset');
   await tx(async () => {
-    await run(`TRUNCATE lines, entries, invoice_lines, payments, return_lines, returns, invoices, stock_moves, expenses, vouchers,
+    await run(`TRUNCATE asset_depreciations, fixed_assets, commissions, lines, entries, invoice_lines, payments, return_lines, returns, invoices, stock_moves, expenses, vouchers,
       payroll_lines, payroll_runs, advances, counters, quote_lines, quotes, recurring, attachments, cash_closings, stock_count_lines, stock_counts,
       approvals RESTART IDENTITY`);
     if (keepMaster) await run('UPDATE products SET qty=0, cost=0');
@@ -85,4 +92,4 @@ async function resetData({ keepMaster }) {
   return file;
 }
 
-module.exports = { dump, saveToDisk, listBackups, scheduleDaily, restore, resetData, DIR, pool };
+module.exports = { dump, saveToDisk, listBackups, scheduleDaily, restore, resetData, DIR, dir, pool };

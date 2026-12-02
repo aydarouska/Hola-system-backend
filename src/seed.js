@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const { run, all, get, hashPw } = require('./db');
 const { createEntry } = require('./accounting');
 
-async function seed() {
+async function seed({ demo: withDemo = true } = {}) {
   if (!(await get('SELECT COUNT(*) AS n FROM users')).n) {
     const salt = crypto.randomBytes(8).toString('hex');
     // كلمة المرور الافتراضية: النظام بيطلب تغييرها بعد أول دخول
@@ -22,6 +22,7 @@ async function seed() {
   await run("INSERT INTO settings (key,value) VALUES ('company','شركتي'),('currency','ج.م') ON CONFLICT (key) DO NOTHING");
   await run("INSERT INTO contacts (name,type,phone) VALUES ('عميل نقدي','customer',''),('مورد عام','vendor','')");
 
+  if (!withDemo) return;
   const id = Object.fromEntries((await all('SELECT id, code FROM accounts')).map(a => [a.code, a.id]));
   const admin = (await get('SELECT id FROM users ORDER BY id LIMIT 1')).id;
   const L = (d, c, amt) => [{ account_id: id[d], debit: amt * 100 }, { account_id: id[c], credit: amt * 100 }];

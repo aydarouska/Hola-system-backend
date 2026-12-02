@@ -15,10 +15,15 @@ const ACC_ROLES = {
   salaries: ['5020', 'مصروف الرواتب', 'expense'], salaries_payable: ['2100', 'رواتب مستحقة', 'liability'],
   advances: ['1300', 'سلف الموظفين', 'asset'], opening: ['3900', 'أرصدة افتتاحية', 'equity'],
   cash_diff: ['5900', 'عجز وزيادة الخزينة', 'expense'], stock_diff: ['5910', 'فروقات جرد المخزون', 'expense'],
+  fixed_assets: ['1500', 'الأصول الثابتة', 'asset'], fa_accum: ['1590', 'مجمع إهلاك الأصول الثابتة', 'asset'],
+  fa_expense: ['5060', 'مصروف الإهلاك', 'expense'], fa_gain: ['4910', 'أرباح بيع أصول ثابتة', 'revenue'], fa_loss: ['5920', 'خسائر بيع واستبعاد أصول ثابتة', 'expense'],
+  commission_exp: ['5050', 'مصروف العمولات', 'expense'], commission_payable: ['2110', 'عمولات مستحقة', 'liability'],
+  si_expense: ['5025', 'حصة الشركة في التأمينات الاجتماعية', 'expense'], si_payable: ['2120', 'التأمينات الاجتماعية المستحقة', 'liability'],
   vat_output: ['2200', 'ضريبة القيمة المضافة - مخرجات (مبيعات)', 'liability'], vat_input: ['1400', 'ضريبة القيمة المضافة - مدخلات (مشتريات)', 'asset'],
 };
 // الحسابات دي بتتعمل لوحدها لو مش موجودة (عشان المرتبات والضريبة والأرصدة الافتتاحية تشتغل من أول مرة)
-const AUTO_ROLES = ['salaries', 'salaries_payable', 'advances', 'opening', 'vat_output', 'vat_input', 'cash_diff', 'stock_diff'];
+const AUTO_ROLES = ['salaries', 'salaries_payable', 'advances', 'opening', 'vat_output', 'vat_input', 'cash_diff', 'stock_diff',
+  'fixed_assets', 'fa_accum', 'fa_expense', 'fa_gain', 'fa_loss', 'commission_exp', 'commission_payable', 'si_expense', 'si_payable'];
 
 // رقم متسلسل بدون فجوات: الصف بيتقفل لحد آخر المعاملة، فلو المعاملة فشلت الرقم ميضيعش
 async function nextNumber(key) {
@@ -56,7 +61,8 @@ async function roleIds(...roles) {
     let row = set && await get('SELECT id FROM accounts WHERE id=?', [Number(set.value)]);
     if (!row) row = await get('SELECT id FROM accounts WHERE code=?', [code]);
     if (!row && AUTO_ROLES.includes(role))
-      row = await get(`INSERT INTO accounts (code,name,type,cf) VALUES (?,?,?,?) RETURNING id`, [code, name, type, type === 'equity' ? 'financing' : 'operating']);
+      row = await get(`INSERT INTO accounts (code,name,type,cf) VALUES (?,?,?,?) RETURNING id`, [code, name, type,
+        type === 'equity' ? 'financing' : ['fixed_assets', 'fa_accum'].includes(role) ? 'investing' : 'operating']);
     if (!row) bad(`حساب "${name}" غير موجود. اربطه بحساب من شجرتك من صفحة الإعدادات (ربط الحسابات)`);
     out[role] = row.id;
   }
@@ -98,8 +104,10 @@ async function getEntry(id) {
     all('SELECT l.account_id,l.debit,l.credit,a.code,a.name FROM lines l JOIN accounts a ON a.id=l.account_id WHERE l.entry_id=? ORDER BY l.id', [id]),
     get(`SELECT EXISTS(SELECT 1 FROM invoices WHERE entry_id=? UNION ALL SELECT 1 FROM payments WHERE entry_id=?
       UNION ALL SELECT 1 FROM expenses WHERE entry_id=? UNION ALL SELECT 1 FROM vouchers WHERE entry_id=?
-      UNION ALL SELECT 1 FROM advances WHERE entry_id=? UNION ALL SELECT 1 FROM payroll_runs WHERE entry_id=? OR pay_entry_id=?) AS x`,
-      [id, id, id, id, id, id, id]),
+      UNION ALL SELECT 1 FROM advances WHERE entry_id=? UNION ALL SELECT 1 FROM payroll_runs WHERE entry_id=? OR pay_entry_id=?
+      UNION ALL SELECT 1 FROM fixed_assets WHERE entry_id=? OR disposal_entry_id=? UNION ALL SELECT 1 FROM asset_depreciations WHERE entry_id=?
+      UNION ALL SELECT 1 FROM commissions WHERE entry_id=? OR pay_entry_id=?) AS x`,
+      [id, id, id, id, id, id, id, id, id, id, id, id]),
   ]);
   return { ...e, lines, linked: linked.x };
 }
@@ -125,7 +133,7 @@ const reverseEntry = (id, userId) => tx(async () => {
   const e = await getEntry(id);
   if (e.status !== 'posted') bad('العكس للقيود المرحّلة فقط');
   if (e.reversed_by) bad('القيد معكوس قبل كده');
-  if (e.linked) bad('القيد ده تابع لفاتورة أو سداد أو مصروف أو سند أو مرتبات، ومينفعش يتعكس من هنا');
+  if (e.linked) bad('القيد ده تابع لفاتورة أو سداد أو مصروف أو سند أو مرتبات أو أصل ثابت أو عمولة، ومينفعش يتعكس من هنا');
   const lines = await all('SELECT account_id, credit AS debit, debit AS credit FROM lines WHERE entry_id=? ORDER BY id', [id]);
   const rid = await createEntry({ date: now().slice(0, 10), memo: `عكس القيد رقم ${id}: ${e.memo}`, lines }, userId, 'posted');
   await run('UPDATE entries SET reversed_by=? WHERE id=?', [rid, id]);

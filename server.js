@@ -1,7 +1,7 @@
 // Hola System — Backend (Node.js + Express + PostgreSQL على Neon)
 // التشغيل: npm install ثم npm start  (الـ API على http://localhost:4000)
 const express = require('express');
-const { init } = require('./src/db');
+const { initPlatform, withTenant } = require('./src/db');
 const { seed } = require('./src/seed');
 
 const app = express();
@@ -21,8 +21,8 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 4000;
 (async () => {
   try {
-    await init();
-    await seed();
+    await initPlatform();               // جداول المنصة + الشركة الأصلية رقم 1
+    await withTenant(1, () => seed());
   } catch (e) {
     console.error('تعذّر الاتصال بقاعدة البيانات. اتأكد من الإنترنت ومن DATABASE_URL في ملف backend/.env');
     console.error(e.message);
@@ -30,5 +30,6 @@ const PORT = process.env.PORT || 4000;
   }
   require('./src/backup').scheduleDaily();
   require('./src/ops').scheduleRecurring();
+  require('./src/assets').scheduleDepreciation();
   app.listen(PORT, () => console.log(`Hola System API شغال على http://localhost:${PORT} (قاعدة البيانات: PostgreSQL)`));
 })();

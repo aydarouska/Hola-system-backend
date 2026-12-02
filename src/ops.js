@@ -108,7 +108,12 @@ async function runRecurring(onlyId = null) {
   return created;
 }
 function scheduleRecurring() {
-  const go = () => runRecurring().then(n => n && console.log(`القيود المتكررة: اتسجل ${n} قيد`)).catch(e => console.error('القيود المتكررة:', e.message));
+  const go = () => require('./platform').forEachTenant(async () => {
+    const n = await runRecurring(); if (n) console.log(`القيود المتكررة: اتسجل ${n} قيد`);
+    const m = await require('./payroll').autoPayroll().catch(e => console.error('استحقاق المرتبات:', e.message)); if (m) console.log(`المرتبات: اتسجل استحقاق شهر ${m}`);
+    const c = await require('./commissions').autoReps().catch(e => console.error('العمولات:', e.message)); if (c) console.log(`العمولات: اتسجلت ${c} عمولة`);
+  })
+    .catch(e => console.error('القيود المتكررة:', e.message));
   setTimeout(go, 15_000);
   setInterval(go, 3 * 3600_000).unref();
 }
@@ -123,6 +128,8 @@ const EXT = {
 };
 const MAX_MB = 200;
 const UPLOADS = require('node:path').join(__dirname, '..', 'uploads');
+// كل شركة ليها فولدر مرفقات لوحدها (الشركة 1 في الفولدر الأصلي)
+const uploadsDir = () => (require('./db').tenant() === 1 ? UPLOADS : require('node:path').join(UPLOADS, `t${require('./db').tenant()}`));
 function attachPerm(req, refType) {
   if (!TYPES[refType]) bad('نوع مرفق غير معروف');
   const p = refType === 'invoice' && !req.user.perms.has('sales.view') ? 'purchases.view' : TYPES[refType];
@@ -140,6 +147,7 @@ async function addAttachment({ ref_type, ref_id, name }, buf, userId) {
   if (!mime) bad('المسموح: صور (JPG / PNG)، PDF، إكسل (XLSX / XLS / CSV)، وورد (DOCX / DOC)');
   if (!Buffer.isBuffer(buf) || !buf.length) bad('الملف فاضي');
   if (buf.length > MAX_MB * 1024 * 1024) bad(`أقصى حجم للملف ${MAX_MB} ميجا`);
+  const UPLOADS = uploadsDir();
   const dir = path.join(UPLOADS, now().slice(0, 7));
   fs.mkdirSync(dir, { recursive: true });
   const rel = path.join(now().slice(0, 7), `${crypto.randomUUID()}.${ext}`);
@@ -153,7 +161,7 @@ async function getAttachment(id) {
   const a = await get('SELECT id, ref_type, name, mime, size, path, data FROM attachments WHERE id=?', [id]);
   if (!a) bad('المرفق غير موجود', 404);
   if (a.path) {
-    const full = require('node:path').join(UPLOADS, a.path);
+    const full = require('node:path').join(uploadsDir(), a.path);
     if (!require('node:fs').existsSync(full)) bad('ملف المرفق مش موجود على الجهاز (ممكن يكون اتمسح من فولدر uploads)', 404);
     a.file = full;
   }
@@ -315,5 +323,5 @@ async function search(q, req) {
 }
 
 module.exports = { listQuotes, getQuote, createQuote, setQuoteStatus, convertQuote, listRecurring, saveRecurring, runRecurring, scheduleRecurring,
-  attachPerm, listAttachments, UPLOADS, MAX_MB, addAttachment, getAttachment, listClosings, closeCash, listCounts, getCount, createCount, saveCountLines, decideCount,
+  attachPerm, listAttachments, UPLOADS, uploadsDir, MAX_MB, addAttachment, getAttachment, listClosings, closeCash, listCounts, getCount, createCount, saveCountLines, decideCount,
   forecast, search };
